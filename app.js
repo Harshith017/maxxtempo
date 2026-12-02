@@ -732,6 +732,7 @@ function saveMyFood(f, extraAlias, share=true){
   if (!S.db || !(f.grams>0) || !f.name) return;
   const key = normFood(f.name).replace(/ /g,'-').slice(0,60); if (!key) return;
   const k = 100/f.grams; const micros={}; for (const m of MICROS) micros[m.key] = Math.round(((f.micros||{})[m.key]||0)*k*100)/100;
+  micros.sat_fat_g = Math.min(micros.sat_fat_g||0, r1(f.fat*k));   // saturated fat is part of fat, never more
   const prev = (S.myFoods||{})[key];
   const aliases = [...new Set([...(prev?.aliases||[]), ...(extraAlias?[extraAlias]:[])].map(normFood).filter(Boolean))].slice(0,10);
   const doc = {name:f.name, aliases, units:{serving:Math.round(f.grams)}, per:{kcal:r1(f.kcal*k), protein:r1(f.protein*k), carbs:r1(f.carbs*k), fat:r1(f.fat*k), fiber:r1((f.fiber||0)*k), sugar:r1((f.sugar||0)*k), added_sugar:r1(addedSugar(f)*k), micros},
@@ -3421,10 +3422,12 @@ function openFoodEdit(id){
     <label class="field">Protein (g)<input id="ef_p" type="number" min="0" step="0.1" value="${esc(n1(f.protein).replace(/,/g,''))}"></label>
     <label class="field">Carbs (g)<input id="ef_c" type="number" min="0" step="0.1" value="${esc(n1(f.carbs).replace(/,/g,''))}"></label>
     <label class="field">Fat (g)<input id="ef_f" type="number" min="0" step="0.1" value="${esc(n1(f.fat).replace(/,/g,''))}"></label>
+    <label class="field">Saturated fat (g)<input id="ef_sf" type="number" min="0" step="0.1" value="${esc(n1((f.micros||{}).sat_fat_g||0).replace(/,/g,''))}"><span class="hint">Part of fat. Changes with fat unless you type it.</span></label>
     <div class="full muted small">With scaling on, changing grams recalculates everything. Turn it off to type exact numbers from a label.</div>
     <div class="full row"><span class="spacer"></span><button class="btn ghost" value="cancel" type="button" id="ef_cancel">Cancel</button><button class="btn" type="submit">Save</button></div></form>`;
   d.showModal();
   $('#ef_cancel').onclick = () => d.close();
+  let satTyped = false; $('#ef_sf').oninput = () => { satTyped = true; };
   $('#editForm').onsubmit = (ev) => { ev.preventDefault();
     const g = num($('#ef_grams').value,5000), scale = $('#ef_scale').checked;
     writeDay(S.date, day => { const x = day.foods.find(y=>y.id===id); if (!x) return;
@@ -3433,7 +3436,12 @@ function openFoodEdit(id){
         x.added_sugar = addedSugar(x)*k; ['kcal','protein','carbs','fat','fiber','sugar'].forEach(key=>x[key]=(x[key]||0)*k);
         for (const m of MICROS) x.micros[m.key]=(x.micros[m.key]||0)*k;
         x.quantity = `${Math.round(g)} g`;
-      } else { x.kcal=num($('#ef_kcal').value,5000); x.protein=num($('#ef_p').value,500); x.carbs=num($('#ef_c').value,1000); x.fat=num($('#ef_f').value,500); if (g!==x.grams && g>0) x.quantity=`${Math.round(g)} g`; }
+      } else { const oldFat = x.fat||0, oldSat = (x.micros||{}).sat_fat_g||0;
+        x.kcal=num($('#ef_kcal').value,5000); x.protein=num($('#ef_p').value,500); x.carbs=num($('#ef_c').value,1000); x.fat=num($('#ef_f').value,500); if (g!==x.grams && g>0) x.quantity=`${Math.round(g)} g`;
+        // Saturated fat follows fat: typed directly, or scaled with the fat change (it used to stay at the old amount).
+        x.micros = x.micros || {};
+        x.micros.sat_fat_g = satTyped ? num($('#ef_sf').value,500) : oldFat>0 ? oldSat * x.fat/oldFat : oldSat; }
+      x.micros = x.micros || {}; x.micros.sat_fat_g = Math.min(x.micros.sat_fat_g||0, x.fat||0);
       x.grams = g || x.grams; x.confidence='high'; delete x.check; }).then(() => { const x2=getDay(S.date).foods.find(y=>y.id===id); if (x2) saveMyFood({...x2, verified:true}); });
     d.close(); };
 }
