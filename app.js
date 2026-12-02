@@ -363,7 +363,8 @@ function buildPrompt(text, hasPhoto){
   const known = [...buildSessions().values()].map(e=>e.name).slice(0,80);
   const microSpec = MICROS.map(m=>`"${m.key}":0`).join(',');
   const W = who(S.date);
-  return `You log food, water, supplements, training and health data for one person in India. Date ${S.date}, entry made at ${nowTime()}. Person: ${p.sex}, ${W.age} y, ${n1(W.kg)} kg, ${W.cm} cm.
+  return `You log food, water, supplements, training and health data for one person in India. Date ${S.date}, entry made at ${nowTime()}. Person: ${p.sex}, ${W.age} y, ${n1(W.kg)} kg, ${W.cm} cm.${String(p.food_notes||'').trim() ? `
+How this person's food is usually made (always apply unless the entry says otherwise): ${String(p.food_notes).trim().slice(0,400)}` : ''}
 Read the entry${hasPhoto?' and the attached photo of the food':''} and reply with ONLY one JSON object in exactly this shape:
 {"foods":[{"name":"Paneer bhurji","quantity":"150 g","grams":150,"meal":"lunch","kcal":0,"protein_g":0,"carbs_g":0,"fat_g":0,"fiber_g":0,"sugar_g":0,"added_sugar_g":0,"alcohol_g":0,${microSpec},"confidence":"high"}],
 "water_ml":0,
@@ -3157,6 +3158,7 @@ function goalsForm(){
         <label class="field">Daily steps goal<input id="pf_steps" name="steps_goal" type="number" min="1000" max="50000" step="500" value="${esc(p.steps_goal??10000)}"></label>
         <label class="field">Fasting goal<select id="pf_fast">${[0,12,13,14,15,16,18,20].map(h=>`<option value="${h}" ${Number(p.fast_goal_h||0)===h?'selected':''}>${h?h+' hours':'Off'}</option>`).join('')}</select><span class="hint">Shown under “Since last meal” on Today.</span></label>
         <label class="field">Doesn’t break my fast<input id="pf_fastok" maxlength="200" value="${esc(fastOk().join(', '))}" placeholder="e.g. coconut water, black coffee"><span class="hint">Comma-separated. These don’t reset “Since last meal”. Anything under 10 kcal never does.</span></label>
+        <label class="field full">How my food is usually made<textarea id="pf_foodnotes" rows="2" maxlength="400" placeholder="e.g. My tandoori and grilled chicken are always made without butter.">${esc(p.food_notes||'')}</textarea><span class="hint">The AI applies this whenever it reads a food you type or photograph.</span></label>
         ${T.fat < Math.round(0.6*(Number(p.weight_kg)||70)) ? `<div class="full banner">With these goals fat drops to ${n0(T.fat)} g, below the ${n0(0.6*(Number(p.weight_kg)||70))} g your body needs. Lower carbs or protein a little, or set fat yourself.</div>` : ''}
         ${(()=>{ const mk=T.protein*4+T.carbs*4+T.fat*9; return Math.abs(mk-T.kcal)>60 ? `<div class="full banner">Your protein, carbs and fat add up to ${n0(mk)} kcal, but your calorie goal is ${n0(T.kcal)} kcal. Adjust one so they match.</div>` : ''; })()}
         <div class="full row"><button class="btn" type="submit">Save goals</button></div>
@@ -3592,7 +3594,7 @@ function onProfileSubmit(ev){
   const p = {...prof(), name:($('#pf_name')?.value||'').trim().slice(0,40), sex:v('#pf_sex'), birth, age:birth?Calc.ageOn(birth, localDate()):prof().age, height_cm:num(v('#pf_height'),250)||170, weight_kg:num(v('#pf_weight'),300)||70,
     body_fat:bf, maint_source:v('#pf_maint'), eat_back:$('#pf_eatback').checked,
     activity:v('#pf_act'), goal:v('#pf_goal'), goal_rate:Number(v('#pf_rate'))||0.5,
-    fast_goal_h: $('#pf_fast') ? Number(v('#pf_fast'))||0 : Number(prof().fast_goal_h)||0, fast_ok: $('#pf_fastok') ? v('#pf_fastok').split(',').map(x=>x.trim().toLowerCase()).filter(Boolean).slice(0,15) : fastOk(), calorie_override:optNum(v('#pf_kcal'),6000), protein_override:optNum(v('#pf_prot'),400), carbs_override:optNum(v('#pf_carbs'),900), fat_override:optNum(v('#pf_fat'),300), fiber_override:optNum(v('#pf_fibre'),120), water_override_ml:optNum(v('#pf_water'),8000), steps_goal:optNum(v('#pf_steps'),50000)||10000};
+    fast_goal_h: $('#pf_fast') ? Number(v('#pf_fast'))||0 : Number(prof().fast_goal_h)||0, food_notes: $('#pf_foodnotes') ? v('#pf_foodnotes').trim().slice(0,400) : (prof().food_notes||''), fast_ok: $('#pf_fastok') ? v('#pf_fastok').split(',').map(x=>x.trim().toLowerCase()).filter(Boolean).slice(0,15) : fastOk(), calorie_override:optNum(v('#pf_kcal'),6000), protein_override:optNum(v('#pf_prot'),400), carbs_override:optNum(v('#pf_carbs'),900), fat_override:optNum(v('#pf_fat'),300), fiber_override:optNum(v('#pf_fibre'),120), water_override_ml:optNum(v('#pf_water'),8000), steps_goal:optNum(v('#pf_steps'),50000)||10000};
   saveProfile(p); toast('Profile saved. Targets updated.');
 }
 function setView(v){ if (S.user && S.profile && needsPw() && v!=='setup') { if (!S.setup) startSetup('password'); return; } S.view=v; S.status=''; S.statusErr=false; render(); window.scrollTo({top:0}); if (v==='group') { loadBoard(); loadFeed(); } if (v==='gym') loadExLibs(); }
