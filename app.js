@@ -1832,7 +1832,7 @@ function exerciseList(day){
   const prs = prsOn(day.date); const seenPr = new Set();
   const prTag = e => { const k = exKey(e.name), pr = prs.get(k); if (!pr || seenPr.has(k)) return ''; seenPr.add(k); return ` <span class="prbadge" title="${esc('New personal record: '+pr.text)}">PR</span>`; };
   return ex.map(e=>`<div class="item"><div><div class="nm">${esc(e.name)}${prTag(e)} <span class="tag">${esc(e.muscle_group)}</span></div>
-    <div class="sub">${(e.sets||[]).length ? e.sets.map(s=>(s.type&&SET_TYPE[s.type]?SET_TYPE[s.type]+' ':'')+(s.weight>0?`${n1(s.weight)} × ${s.reps}`:`${s.reps} reps`)).join(' · ') : ''}${e.duration_min?`${(e.sets||[]).length?' · ':''}${n0(e.duration_min)} min`:''}</div></div>
+    <div class="sub">${(e.sets||[]).length ? e.sets.map(s=>(s.type&&SET_TYPE[s.type]?SET_TYPE[s.type]+' ':'')+(s.weight>0?`${n1(s.weight)} × ${s.reps}`:`${s.reps} reps`)).join(' · ') : ''}${e.duration_min?`${(e.sets||[]).length?' · ':''}${n0(e.duration_min)} min`:''}${e.distance_km>0?` · ${n1(e.distance_km)} km`:''}</div></div>
     <div class="kc">${n0(e.kcal)}<span class="muted small"> kcal</span></div>
     <div class="acts"><button data-action="editEx" data-id="${e.id}" aria-label="Edit ${esc(e.name)}">Edit</button><button data-action="delEx" data-id="${e.id}" aria-label="Delete ${esc(e.name)}">✕</button></div>
     <div class="howwrap">${howtoFold(e.name)}</div></div>`).join('');
@@ -2109,6 +2109,15 @@ function exGroup(name){
   return h && MUSCLES.includes(fixGroup(h.group, h.name)) ? fixGroup(h.group, h.name) : 'full body';
 }
 // Last time's working sets for an exercise (shown as "Previous").
+// Cardio machines and runs are logged by time and distance, not kg × reps.
+const CARDIO_RE = /\b(treadmill|running|run|jog|jogging|rowing|rower|row machine|rowing machine|erg|stationary bike|exercise bike|spin bike|cycling|cycle|air bike|assault bike|elliptical|cross ?trainer|stair ?climber|stair ?master|stepmill|skipping|jump rope|walk|walking|incline walk|ski ?erg|swim|swimming)\b/i;
+const isCardioEx = e => (e.group||e.muscle_group)==='cardio' || (CARDIO_RE.test(e.name||'') && !/curl|press|raise|extension|deadlift|squat|lunge|pull|fly|crunch|farmer|carry|lat |plank/i.test(e.name||''));
+const cardioMet = name => { const h = (typeof Gym!=='undefined' ? Gym.EXERCISES : []).find(x => x.kind==='c' && (exKey(x.name)===exKey(name) || x.aliases.some(a => exKey(a)===exKey(name))));
+  return h ? h.met : /run|jog/i.test(name) ? 9.8 : /row|erg/i.test(name) ? 7 : /bike|cycl/i.test(name) ? 7 : /walk/i.test(name) ? 3.5 : 6; };
+// Last time this cardio was done: its minutes and km.
+function prevCardio(name){ const k = exKey(name); const ds = [...S.days.keys()].filter(d => d < (S.workout?.date||localDate())).sort().reverse();
+  for (const d of ds) { const e = (S.days.get(d).exercises||[]).filter(x => exKey(x.name)===k && x.duration_min>0); if (e.length) return {min:e.reduce((a,x)=>a+(x.duration_min||0),0), km:e.reduce((a,x)=>a+(x.distance_km||0),0)}; }
+  return null; }
 function prevSets(name){ const e = buildSessions().get(exKey(name)); const s = e && e.sessions[e.sessions.length-1]; return s ? s.sets : []; }
 const isBar = name => /barbell|squat|deadlift|bench|overhead press|\bohp\b|\brow\b|hip thrust|good morning|rdl|clean|snatch/i.test(name) && !/dumbbell|\bdb\b|machine|cable|smith|goblet|kettlebell/i.test(name);
 // Rep ranges ("8-10"): reps is the bottom, reps_max the top.
@@ -2139,6 +2148,7 @@ function routineDays(r){
 const newSet = (o={}) => ({ id:uid(), type:'normal', weight:'', reps:'', done:false, ...o });
 function wkExercise(name, group, o={}){
   group = fixGroup(group, name);
+  if (isCardioEx({name, group})) return { id:uid(), name, group:'cardio', cardio:true, sets:[{min:'', km:'', type:'normal', done:false}] };
   const prev = prevSets(name).filter(s => s.type!=='warmup');
   const n = o.sets || Math.max(prev.length, 3), go = progression(name, o);
   const kg = go ? go.weight : o.weight!=null&&o.weight!=='' ? o.weight : '';
@@ -2247,11 +2257,20 @@ function wkPanel(){
         ${ss && !(w.exercises[i-1] && w.exercises[i-1].superset===ss) ? `<div class="sslabel">Superset ${esc(ss)}</div>` : ''}
         <div class="wkex-h"><div><b>${esc(e.name)}</b> <span class="tag">${esc(e.group)}</span>${e.range?`<div class="muted small">Target ${e.range[0]}–${e.range[1]} reps</div>`:''}${e.note?`<div class="wknote">${esc(e.note)}</div>`:''}</div>
           <div class="wkex-tools">
-            ${isBar(e.name)?`<button class="linkbtn" data-action="wkPlates" data-ex="${i}">Plates</button>`:''}
-            <button class="linkbtn" data-action="wkWarmup" data-ex="${i}">Warm-up</button>
-            <button class="linkbtn" data-action="wkSuperset" data-ex="${i}">${ss?'Unlink':'Superset'}</button>
+            ${!e.cardio&&isBar(e.name)?`<button class="linkbtn" data-action="wkPlates" data-ex="${i}">Plates</button>`:''}
+            ${e.cardio?'':`<button class="linkbtn" data-action="wkWarmup" data-ex="${i}">Warm-up</button>
+            <button class="linkbtn" data-action="wkSuperset" data-ex="${i}">${ss?'Unlink':'Superset'}</button>`}
             <button class="linkbtn" data-action="wkRemoveEx" data-ex="${i}" aria-label="Remove ${esc(e.name)}">Remove</button></div></div>
-        <label class="wkrest muted small">Rest <select data-wkrest="${i}">${['', '0', '30', '60', '90', '120', '150', '180', '240'].map(v=>`<option value="${v}" ${String(e.rest||'')===v?'selected':''}>${v===''?'default':v==='0'?'off':v<60?v+' s':`${Math.floor(v/60)}:${pad(v%60)}`}</option>`).join('')}</select></label>
+        ${e.cardio?'':`<label class="wkrest muted small">Rest <select data-wkrest="${i}">${['', '0', '30', '60', '90', '120', '150', '180', '240'].map(v=>`<option value="${v}" ${String(e.rest||'')===v?'selected':''}>${v===''?'default':v==='0'?'off':v<60?v+' s':`${Math.floor(v/60)}:${pad(v%60)}`}</option>`).join('')}</select></label>`}
+        ${e.cardio ? (() => { const pc = prevCardio(e.name); return `<div class="wkgrid"><span>Round</span><span>Prev</span><span>Min</span><span>km</span><span></span>
+          ${e.sets.map((s,j)=>`<span class="wtype">${j+1}</span>
+          <span class="wprev">${pc && j===0 ? `${n0(pc.min)} min${pc.km?` · ${n1(pc.km)} km`:''}` : '—'}</span>
+          <input class="wnum${s.done?' done':''}" data-wk="min" data-ex="${i}" data-set="${j}" inputmode="decimal" value="${esc(s.min||'')}" placeholder="${pc&&j===0?esc(n0(pc.min)):'min'}" aria-label="Minutes, round ${j+1}">
+          <input class="wnum${s.done?' done':''}" data-wk="km" data-ex="${i}" data-set="${j}" inputmode="decimal" value="${esc(s.km||'')}" placeholder="${pc&&pc.km&&j===0?esc(n1(pc.km)):'km'}" aria-label="Distance in km, round ${j+1}">
+          <button class="wdone${s.done?' on':''}" data-action="wkDone" data-ex="${i}" data-set="${j}" aria-pressed="${!!s.done}" aria-label="Round ${j+1} done">✓</button>`).join('')}
+        </div>
+        <div class="row"><button class="btn ghost sm" data-action="wkAddSet" data-ex="${i}">+ Add round</button>${e.sets.length>1?`<button class="linkbtn" data-action="wkDelSet" data-ex="${i}">Remove last round</button>`:''}<span class="spacer"></span><span class="muted small">Distance is optional.</span></div>
+      </div>`; })() : `
         <div class="wkgrid"><span>Set</span><span>Prev</span><span>${perSide(e.name)?`<abbr title="kg ${perSide(e.name)}">kg each</abbr>`:'kg'}</span><span>Reps</span><span></span>
         ${e.sets.map((s,j)=>{ const p = s.type==='warmup' ? null : prev[wi++]; if (s.type!=='warmup') n++;
           return `<button class="wtype t-${s.type}" data-action="wkType" data-ex="${i}" data-set="${j}" aria-label="${esc(SET_TYPE_NAME[s.type])}, tap to change">${SET_TYPE[s.type]||n}</button>
@@ -2261,7 +2280,7 @@ function wkPanel(){
           <button class="wdone${s.done?' on':''}${s.pr?' pr':''}" data-action="wkDone" data-ex="${i}" data-set="${j}" data-last="${ssLast||!ss?1:0}" aria-pressed="${!!s.done}" aria-label="Set ${j+1} done">${s.pr?'PR':'✓'}</button>`; }).join('')}
         </div>
         <div class="row"><button class="btn ghost sm" data-action="wkAddSet" data-ex="${i}">+ Add set</button>${e.sets.length>1?`<button class="linkbtn" data-action="wkDelSet" data-ex="${i}">Remove last set</button>`:''}<span class="spacer"></span>${howtoFold(e.name)}</div>
-      </div>`; }).join('')}
+      </div>`}`; }).join('')}
     <div class="row"><button class="btn ghost" data-action="wkAddEx">+ Add exercise</button></div>
     
   </section>`;
@@ -2286,15 +2305,20 @@ function wkFinishNow(){
     if (ans === null) return;
     minutes = Math.max(1, Math.min(LONG_WORKOUT_MIN, Math.round(Number(ans)) || guess));
   }
-  const out = ex.map(e => { const x = {id:uid(), name:e.name, muscle_group:e.group, sets:e.sets.map(s=>({weight:Number(s.weight)||0, reps:Number(s.reps)||0, ...(s.type!=='normal'?{type:s.type}:{})})), time, source:'workout', workout_id:w.id, ...(e.superset?{superset:e.superset}:{})};
+  const out = ex.map(e => { if (e.cardio) { const mn = e.sets.reduce((a,s)=>a+(Number(s.min)||0),0), km = e.sets.reduce((a,s)=>a+(Number(s.km)||0),0);
+      const x = {id:uid(), name:e.name, muscle_group:'cardio', sets:[], duration_min:Math.round(mn*10)/10, distance_km:km>0?Math.round(km*100)/100:null, met:cardioMet(e.name), time, source:'workout', workout_id:w.id};
+      x.kcal = exerciseKcal(x, date); return x; }
+    const x = {id:uid(), name:e.name, muscle_group:e.group, sets:e.sets.map(s=>({weight:Number(s.weight)||0, reps:Number(s.reps)||0, ...(s.type!=='normal'?{type:s.type}:{})})), time, source:'workout', workout_id:w.id, ...(e.superset?{superset:e.superset}:{})};
     return x; });
-  shareWorkoutTime(out, minutes, date);
+  // Cardio has its own minutes; the rest of the workout's time is shared out between the lifts.
+  const cardioMin = out.filter(x=>x.muscle_group==='cardio').reduce((a,x)=>a+(x.duration_min||0),0), lifts = out.filter(x=>x.muscle_group!=='cardio');
+  if (lifts.length) shareWorkoutTime(lifts, Math.max(1, minutes - cardioMin), date);
   const work = out.flatMap(e=>e.sets.filter(s=>s.type!=='warmup')), volume = work.reduce((a,s)=>a+s.weight*s.reps,0);
   const summary = {id:w.id, name:w.name, started:w.started, minutes, exercises:out.length, sets:work.length, volume:Math.round(volume), routine_id:w.routine_id||null, ...(endedEarly?{ended_at:new Date(lastDone).toISOString()}:{})};
   writeDay(date, d => { d.exercises = [...(d.exercises||[]), ...out]; d.workouts = [...(d.workouts||[]), summary];
     const rec = Gym.recovery(d.exercises.map(e=>({...e, sets:(e.sets||[]).filter(s=>s.type!=='warmup')}))); if (rec) d.gym_recovery = {...rec, ready_at:new Date(Date.now()+rec.hours*3600e3).toISOString()}; });
   const routine = (S.routines||[]).find(r=>r.id===w.routine_id);
-  const prs = ex.flatMap(e => e.sets.filter(s=>s.pr).map(s => ({name:e.name, text: Number(s.weight)>0 ? `${n1(Number(s.weight))} kg × ${s.reps}` : `${s.reps} reps`})));
+  const prs = ex.filter(e=>!e.cardio).flatMap(e => e.sets.filter(s=>s.pr).map(s => ({name:e.name, text: Number(s.weight)>0 ? `${n1(Number(s.weight))} kg × ${s.reps}` : `${s.reps} reps`})));
   S.workout = null; wkSave(); stopRest(); render();
   postWorkout(summary, out, date, prs);
   wkSummary(summary, out, date, routine, prs);
@@ -2362,7 +2386,7 @@ function wkAction(a, b){
     case 'wkFinish': wkFinishNow(); break;
     case 'wkAddEx': openExPicker(x => { S.workout.exercises.push(wkExercise(x.name, x.group)); wkSave(); render(); }); break;
     case 'wkRemoveEx': if (e) { const was = structuredClone(w); if (e.superset) linkSuperset(w.exercises, i); w.exercises.splice(i,1); wkSave(); render(); toast(`Removed ${e.name}`, () => { S.workout = was; wkSave(); render(); }); } break;
-    case 'wkAddSet': if (e) { const last = e.sets[e.sets.length-1] || {}; e.sets.push(newSet({weight:last.weight||'', reps:last.reps||''})); wkSave(); render(); } break;
+    case 'wkAddSet': if (e) { const last = e.sets[e.sets.length-1] || {}; e.sets.push(e.cardio ? {min:'', km:'', type:'normal', done:false} : newSet({weight:last.weight||'', reps:last.reps||''})); wkSave(); render(); } break;
     case 'wkDelSet': if (e && e.sets.length>1) { e.sets.pop(); wkSave(); render(); } break;
     case 'wkType': if (e) { const order = ['normal','warmup','drop','failure'], s = e.sets[j]; s.type = order[(order.indexOf(s.type)+1)%order.length]; wkSave(); render(); } break;
     case 'wkSuperset': if (e) { linkSuperset(w.exercises, i); wkSave(); render(); } break;
@@ -2372,6 +2396,12 @@ function wkAction(a, b){
     case 'wkPlates': if (e) { const s = e.sets.find(x=>!x.done && x.type!=='warmup') || e.sets[0]; const p = prevSets(e.name)[0]; openPlates(s.weight || (p&&p.weight) || ''); } break;
     case 'wkDone': if (e) { const s = e.sets[j];
       if (s.done) { s.done = false; s.pr = false; wkSave(); render(); break; }
+      if (e.cardio) { const pc = prevCardio(e.name);
+        if (s.min==='' && pc && j===0) s.min = String(Math.round(pc.min));
+        const mn = Number(s.min), km = s.km==='' ? 0 : Number(s.km);
+        if (!(mn > 0 && mn <= 300)) { toast('Type the minutes first.'); break; }
+        if (!(km >= 0 && km <= 100)) { toast('Distance should be in km, up to 100.'); break; }
+        s.done = true; s.done_at = Date.now(); wkSave(); render(); break; }
       const prev = prevSets(e.name).filter(x=>x.type!=='warmup'), pi = e.sets.slice(0,j).filter(x=>x.type!=='warmup').length, p = s.type==='warmup' ? null : prev[pi];
       if (s.weight==='' && p && p.weight>0) s.weight = String(p.weight);
       if (s.reps==='' && p) s.reps = String(p.reps);
@@ -3457,6 +3487,7 @@ function openExEdit(id){
     <label class="field full">Sets<input id="ee_sets" value="${esc(setsTxt)}"><span class="hint">weight x reps, separated by commas: 60x8, 60x8, 65x6. Reps only for bodyweight: 12, 10, 8</span></label>
     <label class="field">Muscle group<select id="ee_group">${MUSCLES.map(m=>`<option ${m===e.muscle_group?'selected':''}>${m}</option>`).join('')}</select></label>
     <label class="field">Minutes<input id="ee_min" type="number" min="0" placeholder="auto" value="${esc(e.duration_min||'')}"></label>
+    <label class="field">Distance (km)<input id="ee_km" type="number" min="0" max="100" step="0.01" placeholder="optional" value="${esc(e.distance_km||'')}"></label>
     <div class="full status err" id="ee_err"></div>
     <div class="full row"><span class="spacer"></span><button class="btn ghost" type="button" id="ee_cancel">Cancel</button><button class="btn" type="submit">Save</button></div></form>`;
   d.showModal();
@@ -3469,7 +3500,7 @@ function openExEdit(id){
       else { $('#ee_err').textContent=`Couldn’t read “${s}”. Write it as weight x reps, like 60x8.`; return; } }
     for (const x of sets) { const bad = setProblem(x.weight, x.reps); if (bad) { $('#ee_err').textContent = bad.replace(' and tick again', ''); return; } }
     writeDay(S.date, day => { const x=day.exercises.find(y=>y.id===id); if(!x) return;
-      x.name=titleCase($('#ee_name').value)||x.name; x.sets=sets; x.muscle_group=$('#ee_group').value; x.duration_min=num($('#ee_min').value,600)||null;
+      x.name=titleCase($('#ee_name').value)||x.name; x.sets=sets; x.muscle_group=$('#ee_group').value; x.duration_min=num($('#ee_min').value,600)||null; x.distance_km=num($('#ee_km').value,100)||null;
       x.kcal = exerciseKcal(x, S.date); });
     d.close(); };
 }
